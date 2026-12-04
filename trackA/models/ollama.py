@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import math
 import time
-from http.client import HTTPException\nfrom urllib.error import HTTPError, URLError
+from http.client import HTTPException
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
