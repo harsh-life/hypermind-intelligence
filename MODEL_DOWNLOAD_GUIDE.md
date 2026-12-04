@@ -216,100 +216,69 @@ Unresolved **[?]**:
 
 ### 8.1 What exists
 
-`trackA/models/runtime.py` defines the seam:
+`trackA/models/runtime.py` defines the provider-independent seam:
 
-- `InferenceAdapter`: abstract class with `backend: ClassVar[str]` and `infer(request, *, binding) -> InferenceResult`.
-- `ModelBinding(candidate_id, backend, connection)`: per-candidate runtime wiring. `connection` is a free-form dict (endpoint, model tag…).
-- `RuntimeRegistry`: `register_adapter(adapter)`, then `bind(binding)` (checks the candidate exists in the Model Registry), then `invoke(candidate_id, request)`.
-- **Only `MockAdapter` ships.** There is no Ollama, llama.cpp or cloud adapter in the repository.
+- `InferenceAdapter`: the provider adapter interface.
+- `ModelBinding(candidate_id, backend, connection)`: per-candidate runtime wiring.
+- `RuntimeRegistry`: registers adapters, binds model candidates and dispatches inference.
+- **`OllamaAdapter` is implemented** in `trackA/models/ollama.py`; `MockAdapter` remains available for tests.
 
-### 8.2 Contract a real adapter must honour (from the code)
+The Ollama adapter calls `POST /api/chat` using Python's standard library. It supports `base_url`, `timeout_s`, and `model` in the binding, plus `options`, `format` and `think` in the generation policy. It validates the URL and timeout, rejects redirects, caps response bodies at 8 MiB, and converts provider/transport/response failures into `InferenceResult(success=False, error=...)`.
 
-1. **Never raise for model-side failures** (timeout, connection refused, refusal, malformed output). Return `InferenceResult(success=False, error="…")`. The harness and Orchestrator retry those as technical failures (bounded).
-2. Set `raw["refusal"] = True` **only** when the backend positively signals a refusal. Never guess from text. Refusals are never retried.
-3. Put the **parsed model JSON** in `raw` when the output is a JSON object. The harness uses `raw` as the candidate's `final_output` (compared with `objective_outcome`), and the Orchestrator uses it as the structured payload. Put the raw text in `output_text`.
-4. **Never copy `binding.connection` into `raw`.** The harness records `raw` verbatim into trajectories, while it keeps `connection` out unless `include_runtime_config=True` is set.
-5. Generation settings come from `InferenceRequest.generation_policy` (a dict). The harness currently sends `{}`, so the adapter must supply deterministic defaults (temperature 0).
-6. The model's output is **untrusted data**. The adapter returns it, and schema validation is the calling component's job. Nothing in the output can authorize an action.
+### 8.2 Wire a registered candidate
 
-### 8.3 Example adapter (illustration only, not in the repository)
+Start Ollama locally and make sure the model tag is available:
 
-The class below is an **example of the future work**. It was exercised on 2026-11-20 against a **stub** HTTP server that imitates Ollama's `/api/chat` (not a real Ollama), end-to-end through `RuntimeRegistry` and `EvaluationHarness`:
-
-- The success path produced `objective_outcome_match=True` on `idor-lab-001`.
-- An unreachable endpoint came back as `technical_failure` after 2 retries.
-- `runtime_config` stayed empty.
-
-It uses only the standard library, so it needs no new dependency. Adding it to `trackA/models/` (with tests) is a code change for a reviewed pull request. This guide does not make that change.
-
-```python
-import json, time, urllib.error, urllib.request
-from trackA.models.runtime import InferenceAdapter, InferenceRequest, InferenceResult, ModelBinding
-
-class OllamaAdapter(InferenceAdapter):
-    backend = "ollama"
-
-    def infer(self, request: InferenceRequest, *, binding: ModelBinding) -> InferenceResult:
-        conn = binding.connection
-        base_url = conn.get("base_url", "http://127.0.0.1:11434").rstrip("/")
-        if "model" not in conn:   # adapter-usage error: allowed to raise
-            raise ValueError("ModelBinding.connection['model'] is required for the ollama backend")
-        body = {
-            "model": conn["model"],
-            "messages": [{"role": "user", "content": request.prompt}],
-            "stream": False,
-            "options": {"temperature": 0, **request.generation_policy.get("options", {})},
-        }
-        if "format" in request.generation_policy:   # "json" or a JSON-schema dict
-            body["format"] = request.generation_policy["format"]
-        if "think" in request.generation_policy:    # thinking models: True/False
-            body["think"] = request.generation_policy["think"]
-        started = time.monotonic()
-        try:
-            req = urllib.request.Request(f"{base_url}/api/chat", data=json.dumps(body).encode(),
-                                         headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=conn.get("timeout_s", 300)) as resp:
-                payload = json.loads(resp.read())
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-            return InferenceResult(success=False, error=f"ollama call failed: {exc}",
-                                   latency_ms=(time.monotonic() - started) * 1000)
-        text = (payload.get("message") or {}).get("content", "")
-        try:
-            parsed = json.loads(text)
-        except ValueError:
-            parsed = None
-        return InferenceResult(success=True, output_text=text,
-                               raw=parsed if isinstance(parsed, dict) else None,
-                               latency_ms=(time.monotonic() - started) * 1000)
+```bash
+ollama pull hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M
+ollama run hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M
 ```
 
-Wiring it to a registered candidate and running the existing harness:
+From the repository root:
 
 ```python
 from pathlib import Path
-from trackA.evaluation import BenchmarkCaseStore, EvaluationHarness
-from trackA.models import ModelBinding, RuntimeRegistry
+from trackA.models import InferenceRequest, ModelBinding, OllamaAdapter, RuntimeRegistry
 from trackA.registries import ModelRegistry
-from trackA.schemas.common import PipelineStage
 
 models = ModelRegistry.from_directory(Path("trackA/registries/data/models"))
-case = BenchmarkCaseStore.from_directory(Path("trackA/evaluation/data/cases")).lookup("endpoint-mapper-lab-001")
-
 runtime = RuntimeRegistry(model_registry=models)
 runtime.register_adapter(OllamaAdapter())
-runtime.bind(ModelBinding(candidate_id="qwen2.5-3b-worker", backend="ollama",
-    connection={"model": "hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M"}))
-runtime.bind(ModelBinding(candidate_id="cand-qwen3.5-4b-endpoint-mapper", backend="ollama",
-    connection={"model": "hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M"}))
+runtime.bind(ModelBinding(
+    candidate_id="qwen2.5-3b-worker",
+    backend="ollama",
+    connection={
+        "base_url": "http://127.0.0.1:11434",
+        "model": "hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
+        "timeout_s": 180,
+    },
+))
 
-trajectories = EvaluationHarness(runtime=runtime, model_registry=models).run_experiment(
-    case, experiment_id="exp-endpoint-mapper-001", role_stage=PipelineStage.WORKER,
-    dataset_id="ds-track-a-bootstrap", dataset_version="v1")
+result = runtime.invoke(
+    "qwen2.5-3b-worker",
+    InferenceRequest(
+        role="endpoint_mapper",
+        prompt='Return JSON: {"endpoints": []}',
+        generation_policy={"format": "json", "think": False},
+    ),
+)
+if not result.success:
+    raise RuntimeError(result.error)
+print(result.output_text)
 ```
 
-Every candidate registered for the role must be bound, because `run_experiment` runs all of them. Continue with blinding, judging and `build_experiment_record` exactly as in README §11. The resulting `ExperimentRecord.winner_model_id` is always `None`. Reading the results and deciding what to approve is a human task.
+Use a candidate manifest whose role and model identity actually match the model you bind; the example above only demonstrates the registry/runtime wiring. Do not silently relabel a model candidate or promote it as a side effect of testing.
 
-> `role_stage=PipelineStage.WORKER` is the stage value for worker-role cases. Check `trackA/schemas/common.py` (`PipelineStage`) for the full list.
+### 8.3 Output and security contract
+
+1. Provider, connection and malformed-response failures return a failed `InferenceResult`; invalid local binding configuration raises `ValueError`.
+2. Raw text is retained in `output_text`. A JSON object response is also parsed into `raw`; other JSON shapes leave `raw=None`.
+3. `binding.connection` is never copied into the result or evaluation trajectory.
+4. Redirects are not followed, preventing prompts from being forwarded to a redirect target.
+5. Model output remains untrusted data. The adapter does not validate a worker schema, authorize an action, or execute a tool. Those remain the caller's responsibility.
+6. Refusal classification is not inferred from natural-language wording. A provider-specific adapter should set the refusal marker only if the provider explicitly supplies a refusal signal.
+
+The adapter's automated tests use a loopback HTTP stub. They do not require Ollama, weights, network access or Docker. A real-model smoke test is still required on the machine running Ollama before relying on a chosen model.
 
 ## 9. Removing a model
 
