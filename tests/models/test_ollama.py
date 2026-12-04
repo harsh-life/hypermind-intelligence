@@ -8,7 +8,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from trackA.models import InferenceRequest, ModelBinding, OllamaAdapter, RuntimeRegistry
-from trackA.registries.models import ModelRegistry
 
 
 @contextmanager
@@ -89,8 +88,6 @@ def test_ollama_adapter_sends_chat_request_and_parses_json_without_leaking_conne
 
 def test_ollama_adapter_accepts_plain_text_output():
     with ollama_stub({"message": {"content": "plain text"}}) as (base_url, captured):
-        # Exercise the documented default by patching only the default endpoint
-        # through the test server's host/port, without changing the adapter.
         assert base_url.startswith("http://127.0.0.1:")
         binding = _binding(base_url)
 
