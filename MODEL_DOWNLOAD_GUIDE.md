@@ -190,10 +190,10 @@ Adding a manifest file is a repository change. Commit it through a normal review
 **Ollama, letting Ollama download directly from Hugging Face:**
 
 ```bash
-ollama pull hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M
-ollama run  hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M 'Reply with exactly this JSON and nothing else: {"ok": true}'
+ollama pull hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M
+ollama run  hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M 'Reply with exactly this JSON and nothing else: {"ok": true}'
 curl -s http://127.0.0.1:11434/api/chat -d '{
-  "model": "hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
+  "model": "hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M",
   "messages": [{"role":"user","content":"Return {\"ok\": true}"}],
   "format": "json", "stream": false, "options": {"temperature": 0}
 }'
@@ -230,8 +230,8 @@ The Ollama adapter calls `POST /api/chat` using Python's standard library. It su
 Start Ollama locally and make sure the model tag is available:
 
 ```bash
-ollama pull hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M
-ollama run hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M
+ollama pull hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M
+ollama run hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M
 ```
 
 From the repository root:
@@ -249,7 +249,7 @@ runtime.bind(ModelBinding(
     backend="ollama",
     connection={
         "base_url": "http://127.0.0.1:11434",
-        "model": "hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
+        "model": "hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M",
         "timeout_s": 180,
     },
 ))
@@ -259,7 +259,7 @@ result = runtime.invoke(
     InferenceRequest(
         role="endpoint_mapper",
         prompt='Return JSON: {"endpoints": []}',
-        generation_policy={"format": "json", "think": False},
+        generation_policy={"format": "json"},
     ),
 )
 if not result.success:
@@ -283,7 +283,7 @@ The adapter's automated tests use a loopback HTTP stub. They do not require Olla
 ## 9. Removing a model
 
 ```bash
-ollama rm hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M                 # Ollama-managed copy
+ollama rm hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M                 # Ollama-managed copy
 rm "$HM_MODELS/unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf"  # hf-downloaded copy
 ```
 
