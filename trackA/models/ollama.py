@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from urllib.error import HTTPError, URLError
+from http.client import HTTPException\nfrom urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -114,7 +114,7 @@ class OllamaAdapter(InferenceAdapter):
                 response_bytes = response.read(_MAX_RESPONSE_BYTES + 1)
         except HTTPError as exc:
             return self._failure(f"Ollama returned HTTP {exc.code}", started)
-        except (URLError, TimeoutError, OSError) as exc:
+        except (URLError, TimeoutError, OSError, HTTPException) as exc:
             # Do not copy exception text or URLs into persisted run artifacts.
             return self._failure(f"Ollama request failed ({type(exc).__name__})", started)
 
