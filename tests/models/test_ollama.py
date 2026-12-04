@@ -87,7 +87,7 @@ def test_ollama_adapter_sends_chat_request_and_parses_json_without_leaking_conne
     assert "do-not-persist" not in repr(result.model_dump(mode="json"))
 
 
-def test_ollama_adapter_uses_local_default_origin():
+def test_ollama_adapter_accepts_plain_text_output():
     with ollama_stub({"message": {"content": "plain text"}}) as (base_url, captured):
         # Exercise the documented default by patching only the default endpoint
         # through the test server's host/port, without changing the adapter.
