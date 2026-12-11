@@ -2,7 +2,7 @@
 
 Hypermind Track A is an **AI-assisted, human-controlled security research pipeline**. Small local language models propose analysis steps. Deterministic code decides whether those steps are allowed, sandboxed tools execute them, and a human validates every finding before it counts.
 
-This repository holds the **control spine** of that pipeline: schemas, registries, the Scope Gate, the Orchestrator check-chain, a pluggable model runtime, a pluggable tool-execution layer, and a model-evaluation harness. **It does not yet contain a real model backend, a real tool sandbox, or any component that touches a live target.** See [Implementation status](#6-implementation-status).
+This repository holds the **control spine** of that pipeline: schemas, registries, the Scope Gate, the Orchestrator check-chain, a pluggable model runtime, a pluggable tool-execution layer, and a model-evaluation harness. It now includes a real Ollama inference adapter; it still has no real tool sandbox or component that touches a live target. See [Implementation status](#6-implementation-status).
 
 > Companion guides:
 > [SETUP_GUIDE.md](SETUP_GUIDE.md) (step-by-step install) ·
@@ -58,7 +58,7 @@ How each arrow maps to code that exists today:
 | **Skill Registry** | Vulnerability-specific methodology (e.g. IDOR). Only the Specialist Executor may read it. The Judge structurally cannot. | Implemented (1 manifest: `idor_v1`, status `draft`) |
 | **Model Registry** | Candidate models per role. At most one is `approved` per role. `quality_metrics` stay `null` until actually measured. | Implemented (5 manifests) |
 | **RoleResolver** | Follows a worker/skill's role pointer to the single approved model for that role. | Implemented |
-| **Model runtime** (`trackA/models/runtime.py`) | `InferenceAdapter` is the plug for any backend (Ollama, llama.cpp server, cloud API…). `RuntimeRegistry` binds a registry candidate to a backend. | **Interface + `MockAdapter` only. No real backend.** |
+| **Model runtime** (`trackA/models/runtime.py`) | `InferenceAdapter` is the plug for model providers. `RuntimeRegistry` binds a registry candidate to a backend. | **`OllamaAdapter` + `MockAdapter`; no llama.cpp/cloud adapter yet.** |
 | **Policy Engine** | A deterministic, in-process policy evaluator that fails closed when a policy raises. | Implemented as a Python stand-in. **No OPA/Rego.** |
 | **Scope Gate** | Decides allow/deny for every network-capable request against the run's human-established `RunScope`. Exclusions beat inclusions, and a missing or unconfirmed scope always denies. | Implemented |
 | **Orchestrator** | Runs the check chain above and invokes Worker/Judge/Specialist roles through the runtime. Refusals are never retried; technical failures get bounded retry. | Implemented (bounded check-chain, not a planning LLM) |
@@ -82,20 +82,20 @@ hypermind-intelligence/
 │   ├── schemas/              ← Pydantic contracts for every record type
 │   ├── registries/           ← Tool/Worker/Skill/Model registries + RoleResolver
 │   │   └── data/             ← git-tracked JSON manifests (tools/, workers/, skills/, models/)
-│   ├── models/               ← InferenceAdapter / RuntimeRegistry / MockAdapter
+│   ├── models/               ← InferenceAdapter / RuntimeRegistry / OllamaAdapter / MockAdapter
 │   ├── policy/               ← PolicyEngine, request normalization, Scope Gate
 │   ├── execution/            ← ToolBackend / MockToolBackend / ToolExecutor
 │   ├── orchestrator/         ← Orchestrator, RunContext, outcomes, RunArtifact storage
 │   └── evaluation/           ← harness, blinding, BenchmarkJudge, results, storage
 │       └── data/             ← benchmark cases + versioned dataset (all synthetic)
-└── tests/                    ← 469 pytest tests mirroring trackA/ (no network, no Docker)
+└── tests/                    ← pytest suite; adapter transport tests use a loopback HTTP stub
 ```
 
 Directories that docs/15 §4 *recommends* but that **do not exist yet**: `gates/` (Evidence Gate, Dedup, Trust Boundary A), `pipeline/` (Extractor, Report Polisher), `research/` (Research Store), `human/` (verification UI), `docker/` (per-tool container specs).
 
 ## 6. Implementation status
 
-Verified by reading the code and running the test suite on 2026-11-20.
+Code status updated 2026-12-04. Automated test results are reported by the pull request's CI workflow.
 
 ### Implemented and tested
 
@@ -109,7 +109,7 @@ Verified by reading the code and running the test suite on 2026-11-20.
 
 | Contract | Only implementation | What a real one needs |
 |---|---|---|
-| `InferenceAdapter` | `MockAdapter` (echoes the prompt) | e.g. an Ollama or llama.cpp-server HTTP adapter. See [MODEL_DOWNLOAD_GUIDE.md §8](MODEL_DOWNLOAD_GUIDE.md#8-connect-a-candidate-through-the-inference-abstraction) |
+| `InferenceAdapter` | `OllamaAdapter` (real HTTP transport) and `MockAdapter` (test double) | llama.cpp/cloud adapters remain future work. See [MODEL_DOWNLOAD_GUIDE.md §8](MODEL_DOWNLOAD_GUIDE.md#8-connect-a-candidate-through-the-inference-abstraction) |
 | `ToolBackend` | `MockToolBackend` (canned output) | a Docker backend that enforces docs/07 (read-only rootfs, limits, timeouts, pinned digests) |
 | `PromptfooAdapter` | `MockPromptfooAdapter` | a real promptfoo CLI integration (optional, supplementary) |
 | `PolicyEngine` | in-process Python policy functions | (docs mention OPA/Rego. The code deliberately uses a stand-in) |
@@ -282,7 +282,7 @@ Check that a new manifest loads:
 python -c "from pathlib import Path; from trackA.registries import ModelRegistry; r=ModelRegistry.from_directory(Path('trackA/registries/data/models')); print(len(r), [m.candidate_id for m in r.list_candidates('endpoint_mapper')])"
 ```
 
-To *run* a candidate, bind it to an `InferenceAdapter` through `RuntimeRegistry`. With today's code, only `MockAdapter` exists. See [MODEL_DOWNLOAD_GUIDE.md](MODEL_DOWNLOAD_GUIDE.md).
+To *run* a candidate, bind it to an `InferenceAdapter` through `RuntimeRegistry`. `OllamaAdapter` and `MockAdapter` are available; see [MODEL_DOWNLOAD_GUIDE.md](MODEL_DOWNLOAD_GUIDE.md) for the local inference setup.
 
 ## 13. Configuring tools
 
